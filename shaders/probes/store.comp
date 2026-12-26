@@ -1,0 +1,98 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+
+// Condenses the cube faces drawn around a probe into its cells and its visibility tile. One group per probe.
+
+#include "common/surface_pack.glsl"
+#include "probes/live.glsl"
+
+layout(local_size_x = 64) in;
+layout(set = 1, binding = 0) uniform sampler2D captureReflected;
+layout(set = 1, binding = 1) uniform sampler2D capturePlacement;
+layout(set = 1, binding = 2) uniform sampler2D captureEmitted;
+
+layout(push_constant) uniform Store {
+    uvec4 probes;
+    float skyDistance;
+    uint perRow;
+} store;
+
+shared float backShare[64];
+
+uint packEmission(vec3 color) {
+    color = clamp(color, 0.0, 65000.0);
+    const float largest = max(max(color.r, color.g), max(color.b, 1e-5));
+    const float exponent = clamp(ceil(log2(largest)) + 1.0, -15.0, 16.0);
+    const uvec3 mantissa = min(uvec3(round(color * exp2(9.0 - exponent))), uvec3(511u));
+    return mantissa.r | mantissa.g << 9u | mantissa.b << 18u | uint(exponent + 15.0) << 27u;
+}
+
+void main() {
+    const uint slot = gl_WorkGroupID.x;
+    const uint probe = store.probes[slot];
+    const uint id = gl_LocalInvocationIndex;
+    const int step = int(captureSize / faceCells);
+    const ivec2 cell = ivec2(id % faceCells, id / faceCells);
+    const float solidAngle = cellSolidAngle(cellPlane(id));
+    float back = 0.0;
+    for (uint face = 0u; face < 6u; ++face) {
+        const ivec2 corner = ivec2(face, slot) * int(captureSize) + cell * step;
+        vec3 reflected = vec3(0.0);
+        vec3 emitted = vec3(0.0);
+        vec3 normal = vec3(0.0);
+        float distance = 0.0;
+        float front = 0.0;
+        float open = 0.0;
+        for (int i = 0; i < step * step; ++i) {
+            const ivec2 texel = corner + ivec2(i % step, i / step);
+            const vec3 placement = texelFetch(capturePlacement, texel, 0).xyz;
+            if (placement.z > 0.0) {
+                front += 1.0;
+                reflected += texelFetch(captureReflected, texel, 0).rgb;
+                emitted += texelFetch(captureEmitted, texel, 0).rgb;
+                normal += octahedralDecode(placement.xy);
+                distance += placement.z;
+            } else if (placement.z == 0.0) {
+                open += 1.0;
+            } else {
+                back += solidAngle / float(step * step);
+            }
+        }
+        const float inverse = 1.0 / max(front, 1.0);
+        const float all = 1.0 / float(step * step);
+        const vec3 average = dot(normal, normal) > 1e-6 ? normalize(normal) : -normalize(faceDirection(face, cellPlane(id)));
+        const uvec2 direction = uvec2(round((octahedralEncode(average) * 0.5 + 0.5) * 4094.0));
+        cells[probe * cellsPerProbe + face * faceCells * faceCells + id] = Cell(packUnorm4x8(vec4(reflected * inverse, front * all)),
+            direction.x | direction.y << 12u | uint(round(open * all * 255.0)) << 24u, packEmission(emitted * all),
+            distance * inverse);
+    }
+    backShare[id] = back;
+
+    // The mean distance, and its square, over the directions of one texel of the octahedral tile.
+    vec2 moments = vec2(0.0);
+    for (uint i = 0u; i < 64u; ++i) {
+        const vec2 at = (vec2(cell) + (vec2(i % 8u, i / 8u) + 0.5) / 8.0) / float(faceCells) * 2.0 - 1.0;
+        const vec3 direction = octahedralDecode(at);
+        const vec3 size = abs(direction);
+        const uint face = size.x >= size.y && size.x >= size.z ? (direction.x >= 0.0 ? 0u : 1u)
+            : size.y >= size.z ? (direction.y >= 0.0 ? 2u : 3u) : (direction.z >= 0.0 ? 4u : 5u);
+        const vec3 local = direction * faceAxes(face);
+        const vec2 plane = vec2(local.x, -local.y) / local.z * 0.5 + 0.5;
+        const ivec2 texel = ivec2(face, slot) * int(captureSize)
+            + clamp(ivec2(plane * float(captureSize)), ivec2(0), ivec2(captureSize - 1u));
+        float distance = abs(texelFetch(capturePlacement, texel, 0).z);
+        distance = distance == 0.0 ? store.skyDistance : distance;
+        moments += vec2(distance, distance * distance) / 64.0;
+    }
+    const uint row = (probe / store.perRow * 8u + uint(cell.y)) * store.perRow * 8u;
+    visibilityTexels[row + probe % store.perRow * 8u + uint(cell.x)] = uvec2(packHalf2x16(moments), 0u);
+
+    barrier();
+    if (id == 0u) {
+        float behind = 0.0;
+        for (uint i = 0u; i < 64u; ++i)
+            behind += backShare[i];
+        // A probe that sees mostly back faces sits inside geometry and would leak its light.
+        states[probe] = (states[probe] & lit) | captured | (behind < 3.14159265 ? valid : 0u);
+    }
+}

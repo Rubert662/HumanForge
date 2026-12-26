@@ -1,0 +1,42 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+
+#include "reflections/reflections.glsl"
+
+// Builds one level of the pyramids: the first from the scene, the others from the one before.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(constant_id = 0) const int level = 0;
+layout(set = 0, binding = 2) uniform sampler2D sceneColor;
+layout(set = 0, binding = 4) uniform sampler2D sceneDepth;
+
+void main() {
+    const ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    const ivec2 size = imageSize(nearestOut[level]);
+    if (any(greaterThanEqual(pixel, size)))
+        return;
+    const ivec2 source = level == 0 ? textureSize(sceneDepth, 0) : textureSize(nearest, level - 1);
+    // Every source texel that overlaps this cell: three across where the size was odd.
+    const ivec2 first = pixel * source / size;
+    const ivec2 last = min(((pixel + 1) * source + size - 1) / size, source) - 1;
+    float depth = 1.0;
+    vec4 sum = vec4(0.0);
+    float count = 0.0;
+    for (int y = first.y; y <= last.y; ++y) {
+        for (int x = first.x; x <= last.x; ++x) {
+            const ivec2 at = ivec2(x, y);
+            count += 1.0;
+            if (level == 0) {
+                const float there = texelFetch(sceneDepth, at, 0).r;
+                const vec4 color = texelFetch(sceneColor, at, 0);
+                depth = min(depth, there);
+                if (there < 1.0 && color.a >= 0.0)
+                    sum += vec4(clamp(color.rgb, 0.0, 1024.0), 1.0);
+            } else {
+                depth = min(depth, texelFetch(nearest, at, level - 1).r);
+                sum += texelFetch(light, at, level - 1);
+            }
+        }
+    }
+    imageStore(nearestOut[level], pixel, vec4(depth));
+    imageStore(lightOut[level], pixel, sum / count);
+}

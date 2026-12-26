@@ -1,0 +1,40 @@
+#version 460
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_GOOGLE_include_directive : require
+
+// How much the light at each reflection capture has changed since the capture was made, per color: the present light of
+// the probes around it over the light then. Reflections are scaled by it, so they follow lamps that turn on, off or
+// another color. Goes into the row after the probes' own.
+
+#include "common/frame.glsl"
+#include "probes/live.glsl"
+
+layout(local_size_x = 8) in;
+layout(push_constant) uniform Captures { uint row; } captures;
+
+void main() {
+    const uint id = gl_LocalInvocationIndex;
+    const ReflectionBox box = frame.reflections[id];
+    vec3 change = vec3(1.0);
+    if (box.position.w > 0.5) {
+        const ivec3 counts = ivec3(frame.probeCounts.xyz);
+        const vec3 inside = clamp((box.position.xyz - frame.probeMinimum.xyz) / frame.probeSpacing.xyz, vec3(0.0), vec3(counts - 1));
+        const ivec3 base = min(ivec3(inside), counts - 2);
+        const vec3 share = inside - vec3(base);
+        vec4 sum = vec4(0.0);
+        for (int i = 0; i < 8; ++i) {
+            const ivec3 offset = ivec3(i & 1, (i >> 1) & 1, (i >> 2) & 1);
+            const ivec3 cell = base + offset;
+            const uint probe = uint(cell.x + counts.x * (cell.y + counts.y * cell.z));
+            if ((states[probe] & lit) == 0u)
+                continue;
+            const vec3 near = mix(1.0 - share, share, vec3(offset));
+            const uvec2 texel = irradianceTexels[probe * 7u];
+            sum += vec4(unpackHalf2x16(texel.x), unpackHalf2x16(texel.y).x, 1.0) * (near.x * near.y * near.z);
+        }
+        const vec3 before = vec3(box.irradiance[0].w, box.irradiance[1].w, box.irradiance[2].w);
+        if (sum.a > 0.0)
+            change = clamp(sum.rgb / (sum.a * max(before, 1e-4)), 0.0, 8.0);
+    }
+    irradianceTexels[captures.row + id] = uvec2(packHalf2x16(change.xy), packHalf2x16(vec2(change.z, 1.0)));
+}

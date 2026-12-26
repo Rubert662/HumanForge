@@ -1,0 +1,157 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_nonuniform_qualifier : require
+
+// How much light every cell of the air scatters toward the camera, per metre, and how much it holds back.
+#include "common/frame.glsl"
+#include "common/lights.glsl"
+#include "common/sky.glsl"
+#include "common/volume.glsl"
+
+layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
+layout(set = 0, binding = 0) uniform sampler2D textures[];
+layout(set = 0, binding = 6) uniform sampler2D shadowMap[4 + localShadowSlots + 2];
+layout(set = 1, binding = 0, rgba16f) uniform writeonly image3D scatteredOut;
+layout(set = 1, binding = 1) uniform sampler3D before;
+layout(push_constant) uniform Push { float keep; };  // The share of the last frame's result to keep.
+
+float visibleIn(uint map, vec3 projected, float bias) {
+    const ivec2 size = textureSize(shadowMap[nonuniformEXT(map)], 0);
+    const ivec2 texel = clamp(ivec2((projected.xy * 0.5 + 0.5) * vec2(size)), ivec2(0), size - 1);
+    return step(projected.z - bias, texelFetch(shadowMap[nonuniformEXT(map)], texel, 0).r);
+}
+
+float sunVisibility(vec3 position, float depth) {
+    if (depth < frame.cascadeEnds.w) {
+        const uint cascade = uint(depth > frame.cascadeEnds.x) + uint(depth > frame.cascadeEnds.y) + uint(depth > frame.cascadeEnds.z);
+        const vec3 p = (frame.shadowMatrix[cascade] * vec4(position, 1.0)).xyz;
+        return any(greaterThan(abs(p.xy), vec2(1.0))) || p.z <= 0.0 || p.z >= 1.0 ? 1.0 : visibleIn(cascade, p, 0.0005);
+    }
+    for (uint map = 0u; map < 2u && frame.farShadow.z > 0.0; ++map) {
+        const vec3 p = (frame.farShadowMatrices[map] * vec4(position, 1.0)).xyz;
+        if (all(lessThan(abs(p.xy), vec2(0.98))) && p.z > 0.0 && p.z < 1.0)
+            return visibleIn(4u + localShadowSlots + map, p, 0.0005);
+    }
+    return 1.0;
+}
+
+float lampVisibility(vec3 position, vec3 incoming, LocalLight source) {
+    uint slot = uint(source.cone.z) - 1u;
+    if (source.cone.y < 0.5) {
+        const vec3 away = -incoming;
+        const vec3 size = abs(away);
+        slot += size.x >= size.y && size.x >= size.z ? (away.x >= 0.0 ? 0u : 1u)
+            : size.y >= size.z ? (away.y >= 0.0 ? 2u : 3u) : (away.z >= 0.0 ? 4u : 5u);
+    }
+    if (slot >= localShadowSlots)
+        return 1.0;
+    const vec4 clip = frame.spotShadowMatrices[slot] * vec4(position, 1.0);
+    return clip.w <= 0.0 || clip.z <= 0.0 || clip.z >= clip.w ? 1.0 : visibleIn(4u + slot, clip.xyz / clip.w, 0.0002);
+}
+
+// The light from all around, averaged: from the probes near by, or else the sky.
+vec3 surroundingLight(vec3 position) {
+    vec3 light = frame.irradiance[0].rgb * frame.indirectSettings.x;
+    if (frame.probeMinimum.w > 0.5) {
+        const ivec3 counts = ivec3(frame.probeCounts.xyz);
+        const vec3 grid = (position - frame.probeMinimum.xyz) / frame.probeSpacing.xyz;
+        const vec3 inside = clamp(grid, vec3(0.0), vec3(counts - 1));
+        const ivec3 base = min(ivec3(inside), counts - 2);
+        const vec3 share = inside - vec3(base);
+        vec4 sum = vec4(0.0);
+        for (int i = 0; i < 8; ++i) {
+            const ivec3 offset = ivec3(i & 1, (i >> 1) & 1, (i >> 2) & 1);
+            const ivec3 cell = base + offset;
+            const uint probe = uint(cell.x + counts.x * (cell.y + counts.y * cell.z));
+            const uint perRow = frame.probeSlots.z;
+            const ivec2 first = ivec2((probe % perRow) * 7u, probe / perRow);
+            const vec3 near = mix(1.0 - share, share, vec3(offset));
+            // As in common/probe_lookup.glsl: the first coefficient, and whether the probe is valid.
+            const float weight = near.x * near.y * near.z
+                * step(0.5, texelFetch(textures[nonuniformEXT(frame.probeSlots.x)], first + ivec2(6, 0), 0).w);
+            sum += vec4(texelFetch(textures[nonuniformEXT(frame.probeSlots.x)], first, 0).rgb, 1.0) * weight;
+        }
+        const float coverage = 1.0 - smoothstep(0.0, 1.0, length(grid - inside));
+        if (sum.a > 0.0)
+            light = mix(light, sum.rgb / sum.a * frame.probeSpacing.w, coverage);
+    }
+    return max(light, 0.0) * 0.282095 / pi;
+}
+
+// Henyey and Greenstein's phase function.
+float phase(float cosine) {
+    const float g = frame.volume.y;
+    return (1.0 - g * g) / (4.0 * pi * pow(max(1.0 + g * g - 2.0 * g * cosine, 1e-4), 1.5));
+}
+
+uvec2 lightsIn(vec2 uv, float depth) {
+    const uvec2 tile = min(uvec2(uv * vec2(lightGrid.xy)), lightGrid.xy - 1u);
+    const uint slice = uint(clamp(log2(max(depth, frame.lightSlices.x) / frame.lightSlices.x) * frame.lightSlices.y,
+        0.0, float(lightGrid.z - 1u)));
+    const uint cell = lightCells[(slice * lightGrid.y + tile.y) * lightGrid.x + tile.x];
+    return uvec2(cell >> 8u, cell & 255u);
+}
+
+void main() {
+    const ivec3 cell = ivec3(gl_GlobalInvocationID);
+    const bool moving = frame.temporalJitter.w > 0.0;
+    // Frame by frame a different point stands for the cell, and the past ones are averaged in. A single image
+    // takes several at once.
+    const int samples = moving ? 1 : 8;
+    const vec3 wander = fract(0.5 + frame.temporalJitter.w * vec3(0.8191725, 0.6710436, 0.5497005)
+        + (moving ? fract(52.9829189 * fract(dot(vec2(cell.xy), vec2(0.06711056, 0.00583715)))) * vec3(0.0, 0.0, 1.0) : vec3(0.0)));
+    const vec4 corner = frame.inverseViewProjection * vec4(-1.0, -1.0, 1.0, 1.0);
+    const vec3 ray0 = corner.xyz / (corner.w * frame.clip.y);
+    const vec4 right = frame.inverseViewProjection * vec4(1.0, -1.0, 1.0, 1.0);
+    const vec4 down = frame.inverseViewProjection * vec4(-1.0, 1.0, 1.0, 1.0);
+    const vec3 across = right.xyz / (right.w * frame.clip.y) - ray0;
+    const vec3 along = down.xyz / (down.w * frame.clip.y) - ray0;
+    vec4 sum = vec4(0.0);
+    for (int i = 0; i < samples; ++i) {
+        const vec3 offset = moving ? wander : fract(vec3(0.5) + float(i) * vec3(0.8191725, 0.6710436, 0.5497005));
+        const vec2 uv = (vec2(cell.xy) + offset.xy) / vec2(volumeSize.xy);
+        const float depth = volumeDepth((float(cell.z) + offset.z) / float(volumeSize.z));
+        const vec3 relative = (ray0 + across * uv.x + along * uv.y) * depth;
+        const vec3 position = frame.cameraPosition.xyz + relative;
+        const float density = frame.volume.x * exp(-max(position.y - frame.volume.z, 0.0) * frame.volume.w)
+            * (1.0 - smoothstep(0.75, 1.0, depth / frame.volumeTint.w));
+        if (density <= 0.0)
+            continue;
+        const vec3 away = normalize(relative);
+        vec3 light = surroundingLight(position);
+        if (frame.radiance.rgb != vec3(0.0))
+            light += frame.radiance.rgb * (phase(dot(away, frame.toLight.xyz)) * sunVisibility(position, depth));
+        const uvec2 near = lightsIn(uv, depth);
+        for (uint entry = 0u; entry < near.y; ++entry) {
+            const LocalLight source = lightEntry(near.x + entry);
+            const vec3 delta = source.positionRange.xyz - position;
+            // A cell close to a lamp is larger than the glow's peak.
+            const float distance2 = max(dot(delta, delta), 0.025 + 0.0001 * depth * depth);
+            const float part = distance2 / (source.positionRange.w * source.positionRange.w);
+            if (part >= 1.0)
+                continue;
+            const vec3 incoming = normalize(delta);
+            float strength = source.cone.y > 0.5 ? smoothstep(source.directionOuter.w,
+                max(source.directionOuter.w + 0.0001, source.cone.x), dot(-incoming, source.directionOuter.xyz)) : 1.0;
+            if (strength > 0.0 && source.cone.z > 0.0)
+                strength *= mix(1.0, lampVisibility(position, incoming, source), source.shadow.w);
+            const float fade = 1.0 - part * part;
+            light += source.radiance.rgb * (strength * fade * fade / distance2 * phase(dot(away, incoming)));
+        }
+        sum += vec4(light * frame.volumeTint.rgb * density, density);
+    }
+    vec4 result = sum / float(samples);
+    if (keep > 0.0) {
+        // Where the middle of the cell was a frame ago.
+        const vec2 uv = (vec2(cell.xy) + 0.5) / vec2(volumeSize.xy);
+        const float depth = volumeDepth((float(cell.z) + 0.5) / float(volumeSize.z));
+        const float buffered = frame.clip.y * (depth - frame.clip.x) / (depth * (frame.clip.y - frame.clip.x));
+        const vec4 past = frame.temporalHistory * vec4(uv * 2.0 - 1.0, buffered, 1.0);
+        const vec3 there = vec3(past.xy / past.w * 0.5 + 0.5, volumeSlice(past.w * depth));
+        if (past.w > 0.0 && all(greaterThan(there, vec3(0.0))) && all(lessThan(there, vec3(1.0))))
+            result = mix(result, textureLod(before, there, 0.0), keep);
+    }
+    if (any(isnan(result)) || any(isinf(result)))
+        result = vec4(0.0);
+    imageStore(scatteredOut, cell, result);
+}

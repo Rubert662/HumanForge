@@ -1,0 +1,115 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+
+#include "reflections/reflections.glsl"
+
+// Follows the mirror direction of one smooth pixel in every 2 x 2 through the pyramid of nearest depths: in front
+// of a cell's nearest surface the ray may skip the whole cell, however coarse (Uludag, GPU Pro 5).
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 3) uniform usampler2D sceneSurface;
+layout(set = 0, binding = 4) uniform sampler2D sceneDepth;
+
+void main() {
+    const ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    const ivec2 size = textureSize(nearest, 0);
+    if (any(greaterThanEqual(pixel, size)))
+        return;
+    const ivec2 full = textureSize(sceneDepth, 0);
+    ivec2 chosen = ivec2(0);
+    float depth = 1.0;
+    uvec2 bits = uvec2(0u);
+    for (int i = 0; i < 4; ++i) {
+        const ivec2 at = min(pixel * 2 + ivec2(i & 1, i >> 1), full - 1);
+        const uvec2 there = texelFetch(gloss, at, 0).xy;
+        const float depthThere = there.x != 0u ? texelFetch(sceneDepth, at, 0).r : 1.0;
+        if (depthThere < depth) {
+            chosen = at;
+            depth = depthThere;
+            bits = there;
+        }
+    }
+    if (depth >= 1.0) {
+        imageStore(hitsOut, pixel, vec4(0.0));
+        return;
+    }
+    const float roughness = unpackGloss(bits).roughness;
+    const vec2 uv = (vec2(chosen) + 0.5) / vec2(full);
+    const vec3 position = positionAt(uv, depth);
+    const vec3 normal = unpackNormal(texelFetch(sceneSurface, chosen, 0).x);
+    const vec3 direction = reflect(normalize(position), normal);
+    const float distance = viewDepth(depth);
+    const vec3 start = position + normal * (0.005 + 0.002 * distance);
+
+    // The ray on screen: straight, and linear in depth buffer values. It ends before it would pass the camera.
+    const vec4 from = frame.viewProjection * vec4(start + frame.cameraPosition.xyz, 1.0);
+    const vec4 along = frame.viewProjection * vec4(direction, 0.0);
+    float reach = frame.screenReflections.y;
+    if (along.w < 0.0)
+        reach = min(reach, (from.w - frame.clip.x * 1.05) / -along.w);
+    const vec4 to = from + along * reach;
+    const vec3 origin = vec3(from.xy / from.w * 0.5 + 0.5, from.z / from.w);
+    vec3 way = vec3(to.xy / to.w * 0.5 + 0.5, to.z / to.w) - origin;
+    if (reach <= 0.0 || dot(way.xy * vec2(size), way.xy * vec2(size)) < 1.0) {
+        imageStore(hitsOut, pixel, vec4(0.0));
+        return;
+    }
+    way = mix(way, vec3(1e-7), lessThan(abs(way), vec3(1e-7)));
+    const vec3 inverse = 1.0 / way;
+    const vec2 ahead = vec2(greaterThan(way.xy, vec2(0.0)));
+    // Where it leaves the screen.
+    const vec2 borders = (ahead - origin.xy) * inverse.xy;
+    const float end = min(1.0, min(borders.x, borders.y));
+
+    // Leaves its own cell first.
+    const vec2 own = (floor(origin.xy * vec2(size)) + ahead + (ahead * 2.0 - 1.0) * 0.01) / vec2(size);
+    float t = min((own.x - origin.x) * inverse.x, (own.y - origin.y) * inverse.y);
+    int level = 0;
+    bool hit = false;
+    for (int i = 0; i < 96 && t < end; ++i) {
+        const vec3 at = origin + way * t;
+        const vec2 cells = vec2(textureSize(nearest, level));
+        const vec2 cell = floor(at.xy * cells);
+        const vec2 edges = ((cell + ahead + (ahead * 2.0 - 1.0) * 0.01) / cells - origin.xy) * inverse.xy;
+        const float edge = max(min(edges.x, edges.y), t);
+        const float surface = texelFetch(nearest, clamp(ivec2(cell), ivec2(0), ivec2(cells) - 1), level).r;
+        const float meet = way.z > 0.0 ? (surface - origin.z) * inverse.z : 2.0;
+        if (at.z < surface && meet >= edge) {
+            t = edge;
+            level = min(level + 1, pyramidLevels - 1);
+            continue;
+        }
+        if (at.z < surface)
+            t = meet;
+        if (level > 0) {
+            --level;
+            continue;
+        }
+        // Surfaces are taken to be this thick. Deeper down the ray passes behind them.
+        const float behind = viewDepth(min(origin.z + way.z * t, 0.9999999)) - viewDepth(surface);
+        if (surface < 1.0 && behind < 0.08 + 0.02 * distance) {
+            hit = true;
+            break;
+        }
+        t = edge;
+    }
+    if (!hit || t >= end) {
+        imageStore(hitsOut, pixel, vec4(0.0));
+        return;
+    }
+    const vec2 where = origin.xy + way.xy * t;
+    const ivec2 there = clamp(ivec2(where * vec2(full)), ivec2(0), full - 1);
+    const vec3 target = positionAt(where, min(origin.z + way.z * t, 0.9999999));
+    const float travel = length(target - start);
+    // Surfaces seen from behind, what lies close to the screen's edge, and the end of the reach all fade out.
+    float trust = smoothstep(-0.05, 0.15, -dot(unpackNormal(texelFetch(sceneSurface, there, 0).x), direction));
+    const vec2 inset = min(where, 1.0 - where);
+    trust *= smoothstep(0.0, 0.08, min(inset.x, inset.y));
+    trust *= 1.0 - smoothstep(0.7, 1.0, travel / frame.screenReflections.y);
+    // Rays back toward the camera mostly see what the screen does not show.
+    trust *= 1.0 - smoothstep(0.6, 0.95, -dot(direction, normalize(position)));
+    // The lobe's width where it arrives, in pixels of the pyramid's first level.
+    const float spread = roughness * roughness * travel / (travel + length(position));
+    const float pixels = spread * float(size.y) * frame.screenReflections.z;
+    const float blur = clamp(log2(max(pixels, 1.0)), 0.0, float(pyramidLevels - 1));
+    imageStore(hitsOut, pixel, vec4(where, trust, blur * 0.1));
+}

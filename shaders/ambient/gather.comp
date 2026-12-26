@@ -1,0 +1,105 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+
+#include "ambient/ambient.glsl"
+
+// Ground-truth ambient occlusion (Jimenez et al. 2016, after XeGTAO): per slice, the highest horizon on each side
+// of the pixel bounds the visible arc, and the cosine-weighted visibility over that arc is integrated
+// analytically. Light bounced from nearby surfaces comes from the same walk: wherever a sample raises its
+// horizon, the arc it newly covers shows that surface instead of the sky.
+
+layout(constant_id = 0) const bool bounces = false;
+
+// The share of a slice's cosine-weighted light below the angle h from the view direction; n is the normal's.
+float arc(float h, float n, float cosNormal) {
+    return (cosNormal + 2.0 * h * sin(n) - cos(2.0 * h - n)) * 0.25;
+}
+
+void main() {
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = textureSize(halfDepth, 0);
+    if (any(greaterThanEqual(pixel, size)))
+        return;
+    float depth = texelFetch(halfDepth, pixel, 0).r;
+    if (depth >= nothing) {
+        imageStore(gatheredOut, pixel, vec4(0.0, 0.0, 0.0, 1.0));
+        return;
+    }
+    vec2 uv = uvOf(pixel);
+    vec3 corner = farRay(vec2(0.0));
+    vec3 across = farRay(vec2(1.0, 0.0)) - corner;
+    vec3 down = farRay(vec2(0.0, 1.0)) - corner;
+    vec3 position = (corner + across * uv.x + down * uv.y) * depth;
+    vec3 normal = unpackNormal(texelFetch(halfNormal, pixel, 0).x);
+    vec3 view = -normalize(position);
+    vec2 texel = 1.0 / vec2(size);
+
+    float radius = frame.indirectSettings.y;
+    float reach = bounces ? max(frame.bounce.y, radius) : radius;
+    float metresPerTexel = max(length(across) * texel.x * depth, 1e-6);
+    float reachTexels = clamp(reach / metresPerTexel, 2.0, bounces ? 160.0 : 48.0);
+
+    // Sixteen rotations and offsets, each once in any 4 x 4 pixels, which the smoothing pass then averages.
+    // Over time they move on, so that temporal anti-aliasing sees more directions.
+    uint time = uint(frame.temporalJitter.w) & 63u;
+    uvec2 cell = uvec2(pixel) & 3u;
+    uint order = ((cell.x ^ cell.y) & 1u) << 3u | (cell.y & 1u) << 2u | ((cell.x ^ cell.y) & 2u) | (cell.y >> 1u);
+    float noise = (float(order) + fract(float(time) * 0.618034)) / 16.0;
+    float stepNoise = fract(float(order * 7u & 15u) / 16.0 + 0.03125 + float(time) * 0.754878);
+
+    const int slices = 2;
+    int steps = bounces ? 10 : 6;
+    float falloffStart = radius * 0.385;
+    float reachStart = reach * 0.5;
+    float visibility = 0.0;
+    vec3 light = vec3(0.0);
+    for (int slice = 0; slice < slices; ++slice) {
+        float phi = (float(slice) + noise) * pi / float(slices);
+        vec2 screenDirection = vec2(cos(phi), sin(phi));
+        vec3 direction = normalize(across * texel.x * screenDirection.x + down * texel.y * screenDirection.y);
+        vec3 orthoDirection = direction - dot(direction, view) * view;
+        vec3 axis = normalize(cross(orthoDirection, view));
+        vec3 projectedNormal = normal - axis * dot(normal, axis);
+        float projectedLength = length(projectedNormal);
+        if (projectedLength < 1e-4)
+            continue;
+        float cosNormal = clamp(dot(projectedNormal, view) / projectedLength, -1.0, 1.0);
+        float n = sign(dot(orthoDirection, projectedNormal)) * acos(cosNormal);
+        for (int side = 0; side < 2; ++side) {
+            float way = side == 0 ? 1.0 : -1.0;
+            float lowest = cos(n + way * 0.5 * pi);
+            float horizon = lowest;
+            float lit = lowest;  // The horizon over the whole reach, up to which light has been gathered.
+            float litArc = arc(n + way * clamp(way * (way * acos(clamp(lit, -1.0, 1.0)) - n), -0.5 * pi, 0.5 * pi), n, cosNormal);
+            for (int i = 0; i < steps; ++i) {
+                float s = (float(i) + stepNoise) / float(steps);
+                ivec2 at = pixel + ivec2(round(screenDirection * way * max(s * s * reachTexels, 1.0 + float(i))));
+                // Sky is too far to weigh in, and beyond the screen's edge there is nothing known.
+                bool known = all(equal(at, clamp(at, ivec2(0), size - 1)));
+                float depthThere = known ? texelFetch(halfDepth, at, 0).r : nothing;
+                vec2 uvThere = uvOf(at);
+                vec3 delta = (corner + across * uvThere.x + down * uvThere.y) * depthThere - position;
+                float distance = max(length(delta), 1e-5);
+                float cosine = dot(delta, view) / distance;
+                float weight = clamp((radius - distance) / (radius - falloffStart), 0.0, 1.0);
+                horizon = max(horizon, mix(lowest, cosine, weight));
+                if (bounces) {
+                    float raised = mix(lowest, cosine, clamp((reach - distance) / (reach - reachStart), 0.0, 1.0));
+                    if (raised > lit) {
+                        lit = raised;
+                        float raisedArc = arc(n + way * clamp(way * (way * acos(clamp(lit, -1.0, 1.0)) - n), -0.5 * pi, 0.5 * pi),
+                            n, cosNormal);
+                        // Surfaces seen from behind show their other side, whose light is unknown.
+                        float facing = smoothstep(0.0, 0.2, -dot(unpackNormal(texelFetch(halfNormal, at, 0).x), delta) / distance);
+                        light += projectedLength * max(litArc - raisedArc, 0.0) * facing
+                            * texelFetch(radiance, at, 0).rgb;
+                        litArc = raisedArc;
+                    }
+                }
+            }
+            float h = n + way * clamp(way * (way * acos(clamp(horizon, -1.0, 1.0)) - n), -0.5 * pi, 0.5 * pi);
+            visibility += projectedLength * arc(h, n, cosNormal);
+        }
+    }
+    imageStore(gatheredOut, pixel, vec4(light, clamp(visibility, 0.0, float(slices))) / float(slices));
+}

@@ -1,0 +1,29 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+
+// Adds up the cells from the camera outward: the light that arrives from the air up to each one, and the share of
+// the light from behind it that still gets through (Hillaire 2015).
+#include "common/frame.glsl"
+#include "common/volume.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 1, binding = 2) uniform sampler3D scattered;
+layout(set = 1, binding = 3, rgba16f) uniform writeonly image3D litAirOut;
+
+void main() {
+    const ivec2 column = ivec2(gl_GlobalInvocationID.xy);
+    const vec4 far = frame.inverseViewProjection * vec4((vec2(column) + 0.5) / vec2(volumeSize.xy) * 2.0 - 1.0, 1.0, 1.0);
+    const float slant = length(far.xyz / (far.w * frame.clip.y));  // Metres along the ray per metre of depth.
+    vec3 light = vec3(0.0);
+    float through = 1.0;
+    float start = 0.0;
+    for (int z = 0; z < volumeSize.z; ++z) {
+        const float end = volumeDepth(float(z + 1) / float(volumeSize.z));
+        const vec4 air = texelFetch(scattered, ivec3(column, z), 0);
+        const float passes = exp(-air.a * (end - start) * slant);
+        light += through * air.rgb * (air.a > 1e-7 ? (1.0 - passes) / air.a : 0.0);
+        through *= passes;
+        start = end;
+        imageStore(litAirOut, ivec3(column, z), vec4(light, through));
+    }
+}

@@ -1,0 +1,52 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+
+#include "ambient/ambient.glsl"
+
+// Averages over the 4 x 4 pixels that share out the directions, along the same surface only: first across, then
+// down. Two more passes spread the taps out, for the bounced light alone, which is softer and noisier.
+layout(push_constant) uniform Pass { uint index; };
+
+vec4 read(ivec2 at) { return (index & 1u) == 0u ? texelFetch(gathered, at, 0) : texelFetch(smoothed, at, 0); }
+
+void write(ivec2 at, vec4 value) {
+    if ((index & 1u) == 0u)
+        imageStore(smoothedOut, at, value);
+    else
+        imageStore(gatheredOut, at, value);
+}
+
+void main() {
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = textureSize(halfDepth, 0);
+    if (any(greaterThanEqual(pixel, size)))
+        return;
+    float depth = texelFetch(halfDepth, pixel, 0).r;
+    vec4 center = read(pixel);
+    if (depth >= nothing) {
+        write(pixel, center);
+        return;
+    }
+    vec3 normal = unpackNormal(texelFetch(halfNormal, pixel, 0).x);
+    vec3 corner = farRay(vec2(0.0));
+    // How far each ray gets along the normal is linear across the screen, so the plane test needs no positions.
+    float alongCorner = dot(normal, corner);
+    vec2 along = vec2(dot(normal, farRay(vec2(1.0, 0.0)) - corner), dot(normal, farRay(vec2(0.0, 1.0)) - corner));
+    float plane = (alongCorner + dot(along, uvOf(pixel))) * depth;
+    int stride = index < 2u ? 1 : 4;
+    ivec2 step = ((index & 1u) == 0u ? ivec2(1, 0) : ivec2(0, 1)) * stride;
+    float tolerance = 1.0 / (depth * 0.01 * float(stride) + 0.01);
+    vec4 sum = center;
+    float weights = 1.0;
+    for (int i = -2; i <= 2; ++i) {
+        if (i == 0)
+            continue;
+        ivec2 at = clamp(pixel + step * i, ivec2(0), size - 1);
+        float off = abs((alongCorner + dot(along, uvOf(at))) * texelFetch(halfDepth, at, 0).r - plane) * tolerance;
+        float weight = (abs(i) == 2 ? 0.5 : 1.0) * max(1.0 - off, 0.0);
+        sum += read(at) * weight;
+        weights += weight;
+    }
+    sum /= weights;
+    write(pixel, index < 2u ? sum : vec4(sum.rgb, center.a));
+}

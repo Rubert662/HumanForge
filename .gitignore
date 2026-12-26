@@ -1,0 +1,12 @@
+/build*/
+/bin/
+/kept/
+/people/
+/exports/
+/backups/
+/.vs/
+*.log
+*.user
+__pycache__/
+/failed.json
+/failed.txt

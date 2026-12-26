@@ -1,0 +1,31 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+
+// Fills the cached water field around the camera (see post/water_field.glsl).
+// One invocation per texel and level; the inner levels also store the
+// breaker data the water march needs to shape the lip.
+
+#include "common/frame.glsl"
+#define ENGINE_WATER_FIELD_PASS
+#include "post/water_field.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+// Each level is a fieldSize-tall tile of a vertical atlas.
+layout(set = 0, binding = 24, r32f) uniform writeonly image2D waterHeightTarget;
+layout(set = 0, binding = 26, rgba32f) uniform writeonly image2D waterBreakerTarget;
+
+void main() {
+    ivec3 id = ivec3(gl_GlobalInvocationID);
+    if (id.x >= fieldSize || id.y >= fieldSize || id.z >= fieldLevels) return;
+    int level = id.z;
+    vec2 xz = fieldOrigin(level) + (vec2(id.xy) + .5) * fieldTexel(level);
+    float height = waterHeightAnalytic(xz);
+    imageStore(waterHeightTarget, ivec2(id.x, id.y + level * fieldSize), vec4(height, 0.0, 0.0, 0.0));
+    if (level < fieldBreakerLevels) {
+        Breaker b = lastBreaker;
+        // The phase field itself is continuous; d wraps every wavelength.
+        // Store the cycles so filtering never averages across the wrap.
+        float cycles = b.depth > 0.0 ? swellField(xz).x : 0.0;
+        imageStore(waterBreakerTarget, ivec2(id.x, id.y + level * fieldSize), vec4(cycles, b.wavelength, b.curl, b.relief));
+    }
+}

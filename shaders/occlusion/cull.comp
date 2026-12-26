@@ -1,0 +1,98 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+
+// Splits the camera's instances in two: those visible last frame, drawn first, and those that turn out to
+// be visible behind what the first ones cover. Each part gets its own copy of the draw commands.
+
+layout(local_size_x = 64) in;
+
+struct Instance {
+    vec4 rows[3];
+    vec4 tintAndEmission;
+};
+struct Command {
+    uint indexCount;
+    uint instanceCount;
+    uint firstIndex;
+    int vertexOffset;
+    uint firstInstance;
+};
+struct Entry {
+    vec4 center;  // Local bounds of the command's mesh. w below zero: never hidden.
+    vec4 extent;
+};
+
+layout(set = 0, binding = 0, std430) readonly buffer Instances { Instance instances[]; };
+layout(set = 0, binding = 1, std430) buffer Visible { uint visible[]; };
+layout(set = 0, binding = 2, std430) buffer Commands { Command commands[]; };
+layout(set = 0, binding = 3, std430) readonly buffer EntryCommands { uint entryCommands[]; };
+layout(set = 0, binding = 4, std430) readonly buffer Bounds { Entry bounds[]; };
+layout(set = 0, binding = 5, std430) buffer Seen { uint seen[]; };
+layout(set = 0, binding = 6) uniform sampler2D pyramid;
+
+layout(push_constant) uniform Cull {
+    mat4 viewProjection;
+    uint firstEntry;
+    uint entryCount;
+    uint firstCommand;  // Of this part's copy.
+    uint late;          // Bit 0: the second part. Bit 1: which bit of seen is this frame's; the other is the last one's.
+} cull;
+
+bool hidden(Instance instance, Entry box) {
+    if (box.center.w < 0.0)
+        return false;
+    vec2 low = vec2(1.0);
+    vec2 high = vec2(-1.0);
+    float nearest = 1.0;
+    for (int i = 0; i < 8; ++i) {
+        const vec4 local = vec4(box.center.xyz + box.extent.xyz
+            * vec3((i & 1) != 0 ? 1.0 : -1.0, (i & 2) != 0 ? 1.0 : -1.0, (i & 4) != 0 ? 1.0 : -1.0), 1.0);
+        const vec4 clip = cull.viewProjection
+            * vec4(dot(instance.rows[0], local), dot(instance.rows[1], local), dot(instance.rows[2], local), 1.0);
+        if (clip.w <= 1e-4 || clip.z <= 0.0)
+            return false;
+        const vec3 point = clip.xyz / clip.w;
+        low = min(low, point.xy);
+        high = max(high, point.xy);
+        nearest = min(nearest, point.z);
+    }
+    low = clamp(low * 0.5 + 0.5, 0.0, 1.0);
+    high = clamp(high * 0.5 + 0.5, 0.0, 1.0);
+    const vec2 size = vec2(textureSize(pyramid, 0));
+    const vec2 span = (high - low) * size;
+    // At this level the box covers at most two texels each way.
+    const int level = clamp(int(ceil(log2(max(max(span.x, span.y), 1.0)))), 0, textureQueryLevels(pyramid) - 1);
+    const ivec2 levelSize = textureSize(pyramid, level);
+    const ivec2 first = clamp(ivec2(low * vec2(levelSize)), ivec2(0), levelSize - 1);
+    const ivec2 last = clamp(ivec2(high * vec2(levelSize)), ivec2(0), levelSize - 1);
+    const float farthest = max(
+        max(texelFetch(pyramid, first, level).r, texelFetch(pyramid, ivec2(last.x, first.y), level).r),
+        max(texelFetch(pyramid, ivec2(first.x, last.y), level).r, texelFetch(pyramid, last, level).r));
+    return nearest > farthest;
+}
+
+void main() {
+    const uint index = gl_GlobalInvocationID.x;
+    if (index >= cull.entryCount)
+        return;
+    const uint entry = visible[cull.firstEntry + index];
+    const uint item = entry & 0xFFFFFFu;
+    const uint command = entryCommands[index];
+    // A fading object has two entries here. Both must see what the last frame wrote, not what the other one just did.
+    const uint present = 1u << (cull.late >> 1u);
+    const bool before = (seen[item] & (present ^ 3u)) != 0u;
+    if ((cull.late & 1u) != 0u) {
+        const bool now = !hidden(instances[item], bounds[command]);
+        if (now)
+            atomicOr(seen[item], present);
+        else
+            atomicAnd(seen[item], ~present);
+        if (before || !now)
+            return;
+    } else if (!before) {
+        return;
+    }
+    const uint target = cull.firstCommand + command;
+    const uint slot = atomicAdd(commands[target].instanceCount, 1u);
+    visible[commands[target].firstInstance + slot] = entry;
+}

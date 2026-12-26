@@ -1,0 +1,163 @@
+#version 460
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_GOOGLE_include_directive : require
+
+// Lights the surfaces around a probe with the scene's present lights and the probes' own light, for the next bounce,
+// and sums them up as the probe's irradiance. One group per probe.
+
+#include "common/frame.glsl"
+#include "common/surface_pack.glsl"
+#include "common/sky.glsl"
+layout(set = 0, binding = 0) uniform sampler2D textures[];
+layout(set = 0, binding = 6) uniform sampler2D shadowMap[4 + localShadowSlots + 3];
+#include "common/probe_lookup.glsl"
+#include "probes/live.glsl"
+
+layout(local_size_x = 64) in;
+layout(set = 1, binding = 7, std430) readonly buffer Lights { LocalLight lights[]; };
+
+layout(push_constant) uniform Relight {
+    mat4 sunMatrix;
+    uint first;
+    uint total;
+    uint lightCount;
+    uint skySlot;    // The environment to see where nothing is; zero: the procedural sky, or none.
+    float blend;     // How far to move from the old light to the new.
+    float bounces;   // Zero leaves out the probes' own light.
+    float skyLight;
+    float sunTexel;  // Metres per texel of the sun's map.
+} relight;
+
+shared vec3 sums[64][9];
+shared float coefficients[28];
+
+float shadowAt(uint map, vec3 clip) {
+    const vec2 size = vec2(textureSize(shadowMap[nonuniformEXT(map)], 0));
+    const vec2 place = (clip.xy * 0.5 + 0.5) * size - 0.5;
+    const ivec2 base = ivec2(floor(place));
+    const vec2 f = place - vec2(base);
+    vec4 open;
+    for (int i = 0; i < 4; ++i)
+        open[i] = float(clip.z <= texelFetch(shadowMap[nonuniformEXT(map)],
+            clamp(base + ivec2(i & 1, i >> 1), ivec2(0), ivec2(size) - 1), 0).r);
+    return mix(mix(open.x, open.y, f.x), mix(open.z, open.w, f.x), f.y);
+}
+
+float sunVisibility(vec3 position, vec3 normal) {
+    const vec4 clip = relight.sunMatrix * vec4(position + normal * (relight.sunTexel * 1.5 + 0.02), 1.0);
+    if (any(greaterThan(abs(clip.xy), vec2(1.0))) || clip.z <= 0.0 || clip.z >= 1.0)
+        return 1.0;
+    return shadowAt(4u + localShadowSlots + 2u, clip.xyz);
+}
+
+float lightVisibility(vec3 position, vec3 normal, vec3 incoming, LocalLight source) {
+    uint slot = uint(source.cone.z) - 1u;
+    if (source.cone.y <= 0.5) {
+        const vec3 away = -incoming;
+        const vec3 size = abs(away);
+        slot += size.x >= size.y && size.x >= size.z ? (away.x >= 0.0 ? 0u : 1u)
+            : size.y >= size.z ? (away.y >= 0.0 ? 2u : 3u) : (away.z >= 0.0 ? 4u : 5u);
+    }
+    if (slot >= localShadowSlots)
+        return 1.0;
+    const vec4 clip = frame.spotShadowMatrices[slot] * vec4(position + normal * 0.03, 1.0);
+    if (clip.w <= 0.0 || clip.z <= 0.0 || clip.z >= clip.w)
+        return 1.0;
+    return shadowAt(4u + slot, clip.xyz / clip.w - vec3(0.0, 0.0, 0.0002));
+}
+
+vec3 unpackEmission(uint bits) {
+    return vec3(bits & 511u, bits >> 9u & 511u, bits >> 18u & 511u) * exp2(float(bits >> 27u) - 24.0);
+}
+
+vec3 cellLight(Cell cell, vec3 direction, vec3 probePlace) {
+    vec3 result = unpackEmission(cell.emissive);
+    const float open = float(cell.normal >> 24u) / 255.0;
+    if (open > 0.0)
+        result += open * relight.skyLight * (relight.skySlot != 0u
+            ? textureLod(textures[nonuniformEXT(relight.skySlot)], sphereUv(direction), 0.0).rgb : sampleSky(direction).rgb);
+    const vec4 reflected = unpackUnorm4x8(cell.albedo);
+    if (reflected.a == 0.0)
+        return result;
+    const vec3 normal = unpackNormal(cell.normal);
+    const vec3 position = frame.probeMinimum.xyz + probePlace + direction * cell.distance;
+    vec3 energy = vec3(0.0);
+    const float facing = dot(normal, frame.toLight.xyz);
+    if (facing > 0.0 && frame.radiance.rgb != vec3(0.0))
+        energy += frame.radiance.rgb * (facing * sunVisibility(position, normal));
+    for (uint i = 0u; i < relight.lightCount; ++i) {
+        const LocalLight source = lights[i];
+        const vec3 delta = source.positionRange.xyz - position;
+        const float distance2 = max(dot(delta, delta), 0.025);
+        const float relative = distance2 / (source.positionRange.w * source.positionRange.w);
+        const vec3 incoming = normalize(delta);
+        const float ndotl = dot(normal, incoming);
+        if (relative >= 1.0 || ndotl <= 0.0)
+            continue;
+        const float fade = 1.0 - relative * relative;
+        float strength = source.cone.y > 0.5 ? smoothstep(source.directionOuter.w,
+            max(source.directionOuter.w + 0.0001, source.cone.x), dot(-incoming, source.directionOuter.xyz)) : 1.0;
+        strength *= ndotl * fade * fade / distance2;
+        if (strength > 0.0 && source.cone.z > 0.0)
+            strength *= mix(1.0, lightVisibility(position, normal, incoming, source), source.shadow.w);
+        energy += source.radiance.rgb * strength;
+    }
+    if (relight.bounces > 0.0) {
+        float coverage;
+        const vec3 bounced = probeIrradiance(position, normal, normal, -direction, coverage);
+        energy += bounced * (coverage * relight.bounces);
+    }
+    return result + reflected.rgb * energy * (reflected.a / pi);
+}
+
+void main() {
+    const uint probe = (relight.first + gl_WorkGroupID.x) % relight.total;
+    const uint id = gl_LocalInvocationIndex;
+    const uint state = states[probe];
+    const uvec3 counts = frame.probeCounts.xyz;
+    const vec3 place = vec3(probe % counts.x, probe / counts.x % counts.y, probe / (counts.x * counts.y)) * frame.probeSpacing.xyz;
+    if ((state & captured) == 0u)
+        return;
+    vec3 sum[9] = vec3[](vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0), vec3(0.0));
+    if ((state & valid) != 0u) {
+        const vec2 plane = cellPlane(id);
+        const float solidAngle = cellSolidAngle(plane);
+        for (uint face = 0u; face < 6u; ++face) {
+            const vec3 n = normalize(faceDirection(face, plane));
+            Cell cell = cells[probe * cellsPerProbe + face * faceCells * faceCells + id];
+            vec3 light = cellLight(cell, n, place);
+            if (any(isnan(light)) || any(isinf(light)))
+                light = vec3(0.0);
+            const float basis[9] = float[](0.282095, 0.488603*n.x, 0.488603*n.y, 0.488603*n.z, 1.092548*n.x*n.z,
+                1.092548*n.x*n.y, 1.092548*n.y*n.z, 0.315392*(3.0*n.y*n.y-1.0), 0.546274*(n.x*n.x-n.z*n.z));
+            for (uint i = 0u; i < 9u; ++i)
+                sum[i] += light * (basis[i] * solidAngle);
+        }
+    }
+    for (uint i = 0u; i < 9u; ++i)
+        sums[id][i] = sum[i];
+    barrier();
+    if (id < 9u) {
+        vec3 total = vec3(0.0);
+        for (uint i = 0u; i < 64u; ++i)
+            total += sums[i][id];
+        // Lambertian convolution per band.
+        total *= id == 0u ? pi : id < 4u ? 2.0 * pi / 3.0 : pi / 4.0;
+        for (uint channel = 0u; channel < 3u; ++channel)
+            coefficients[id * 3u + channel] = total[channel];
+    } else if (id == 9u) {
+        coefficients[27] = (state & valid) != 0u ? 1.0 : 0.0;
+    }
+    barrier();
+    if (id >= 7u)
+        return;
+    const uint at = probe * 7u + id;
+    vec4 texel = vec4(coefficients[id * 4u], coefficients[id * 4u + 1u], coefficients[id * 4u + 2u], coefficients[id * 4u + 3u]);
+    if ((state & lit) != 0u && relight.blend < 1.0) {
+        const vec4 before = vec4(unpackHalf2x16(irradianceTexels[at].x), unpackHalf2x16(irradianceTexels[at].y));
+        texel = vec4(mix(before.xyz, texel.xyz, relight.blend), id == 6u ? texel.w : mix(before.w, texel.w, relight.blend));
+    }
+    irradianceTexels[at] = uvec2(packHalf2x16(texel.xy), packHalf2x16(texel.zw));
+    if (id == 0u)
+        states[probe] = state | ((state & valid) != 0u ? lit : 0u);
+}

@@ -1,0 +1,193 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+
+// Living grass: every blade is worked out here from its number alone. A two-metre square of ground holds a fixed row of
+// blades, each at its own spot; how many of them stand depends on how far away they are, and fewer blades are wider
+// ones. src/render/frame/grass.cpp lists the squares. Blades in view go on a list, one for each of three shapes, and
+// mesh/grass.glsl draws those lists.
+
+#include "common/frame.glsl"
+#include "mesh/grass_blades.glsl"
+
+layout(local_size_x = 64) in;
+
+struct Patch {
+    vec2 origin;
+    uint across;
+    uint level;
+    uint firstPress;
+    uint presses;
+    float reach;
+    float density;
+};
+struct Press {
+    vec4 place;
+    vec4 way;
+};
+layout(set = 1, binding = 0, std430) readonly buffer Field {
+    ivec4 cells;
+    vec4 place;
+    vec4 heightScale;
+    uint words[];
+} field;
+layout(set = 1, binding = 1, std430) readonly buffer Patches { Patch patches[]; };
+layout(set = 1, binding = 2, std430) readonly buffer Presses { Press presses[]; };
+
+layout(set = 1, binding = 3, std430) writeonly buffer Blades { Grown blades[]; };
+layout(set = 1, binding = 4, std430) buffer Lists { Draw draws[3]; uint counts[3]; uint starts[3]; uint rooms[3]; };
+layout(push_constant) uniform Push { uint patchIndex; uint wanted; };
+
+// How a kind of grass grows, for a game to change (game/grass.glsl). Heights and widths in metres, colours linear.
+struct Blade {
+    float height;
+    float width;
+    float share;   // Of the full number of blades.
+    float lean;    // 0 upright to 1 flat.
+    float unruly;  // How much blades differ in height and heading.
+    float edge;    // Given: 1 where the grass ends within half a metre.
+    // For what is not grass: a leaf of a rosette, a clover's, a petal. All zero for a blade.
+    vec3 shift;    // From where the blade would have stood, y up from the ground.
+    vec2 way;      // Which way it points, as a unit vector.
+    float leaf;    // 0 a blade, 1 an oval leaf that lies open to the sky, pointing `way` at `lean`.
+    vec3 root;
+    vec3 tip;
+};
+
+float grassHash(uvec2 v) {
+    v = v * 1664525u + 1013904223u;
+    v.x += v.y * 1664525u;
+    v.y += v.x * 1664525u;
+    v ^= v >> 16u;
+    v.x += v.y * 1664525u;
+    v.x ^= v.x >> 16u;
+    return float(v.x) * (1.0 / 4294967296.0);
+}
+
+float grassNoise(vec2 p) {
+    const ivec2 i = ivec2(floor(p));
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(grassHash(uvec2(i)), grassHash(uvec2(i + ivec2(1, 0))), f.x),
+        mix(grassHash(uvec2(i + ivec2(0, 1))), grassHash(uvec2(i + ivec2(1, 1))), f.x), f.y);
+}
+
+#ifdef ENGINE_GRASS_HOOK
+#include "game/grass.glsl"
+#else
+// `chance` is this blade's own random number, `far` how far it is from the camera.
+void gameGrass(uint kind, vec2 at, float chance, float far, inout Blade blade) {}
+#endif
+
+float cornerHeight(ivec2 corner) {
+    const uint i = uint(corner.y * (field.cells.x + 1) + corner.x);
+    return float(field.words[i >> 1u] >> ((i & 1u) * 16u) & 0xFFFFu);
+}
+
+uint packColor(vec3 color) {
+    const vec3 c = sqrt(clamp(color, 0.0, 1.0));
+    return uint(c.r * 2047.0 + 0.5) | uint(c.g * 2047.0 + 0.5) << 11u | uint(c.b * 1023.0 + 0.5) << 22u;
+}
+
+// How the wind bends a blade: gusts that have come `came` metres across the ground, and its own trembling.
+vec2 windOn(vec2 at, vec2 came, float seconds, vec2 heading, float a, float b, float own) {
+    const vec2 drift = at - came;
+    const float gust = smoothstep(0.30, 0.85, 0.65 * grassNoise(drift * 0.21) + 0.35 * grassNoise(drift * 0.75 + 19.0));
+    return heading * (0.05 + 0.34 * gust) + vec2(sin(seconds * (5.1 + 2.0 * a) + own), cos(seconds * (4.3 + 2.0 * b) + own)) * 0.035;
+}
+
+void main() {
+    const uint blade = gl_GlobalInvocationID.x;
+    if (blade >= wanted) return;
+    const Patch here = patches[patchIndex];
+    const uint squares = here.across * here.across;
+    const uint square = blade % squares, rank = blade / squares;
+    const vec2 low = here.origin + 2.0 * vec2(square % here.across, square / here.across);
+    const uvec2 name = uvec2(ivec2(floor(low * 0.5 + 0.25)));
+    const uvec2 seed = name * uvec2(73856093u, 19349663u) + rank * uvec2(83492791u, 2654435761u);
+    // A golden-ratio row: however many of its first blades are taken, they cover the square evenly.
+    vec2 at = fract(vec2(rank) * vec2(0.7548776662, 0.5698402910) + vec2(grassHash(name), grassHash(name.yx + 7u)));
+    const float a = grassHash(seed), b = grassHash(seed.yx + 11u), c = grassHash(seed + 23u), d = grassHash(seed.yx + 37u);
+    at = low + 2.0 * at + (vec2(a, b) - 0.5) * 0.05;
+
+    // Most of what a patch may hold is not wanted: too many blades for this distance, or out of view. Say so before
+    // anything is worked out about them. The bounds are a little wide, so that both passes draw the same blades.
+    const float full = 7000.0 * here.density;
+    const vec2 off = at - frame.cameraPosition.xz;
+    const float least = length(off);
+    if (least > here.reach || (float(rank) + 0.5) * 0.25 > 1.02 * full * min(1.0, pow(2.6 / max(least, 0.01), 1.55))) return;
+
+    const vec2 grid = (at - field.place.xy) / field.place.z;
+    const ivec2 cell = ivec2(floor(grid));
+    if (any(lessThan(cell, ivec2(0))) || any(greaterThanEqual(cell, field.cells.xy))) return;
+    const vec2 within = grid - vec2(cell);
+    const uint grown = field.words[uint(field.cells.z) + uint(cell.y * field.cells.x + cell.x)];
+    const uint kind = grown & 7u;
+    if (kind == 0u) return;
+    if ((grown & 8u) != 0u) {
+        const uvec2 dot_ = min(uvec2(within * 8.0), uvec2(7u));
+        const uint bit_ = dot_.y * 8u + dot_.x;
+        if ((field.words[uint(field.cells.w) + (grown >> 4u) * 2u + (bit_ >> 5u)] >> (bit_ & 31u) & 1u) == 0u) return;
+    }
+    const float h00 = cornerHeight(cell), h10 = cornerHeight(cell + ivec2(1, 0)), h01 = cornerHeight(cell + ivec2(0, 1)), h11 = cornerHeight(cell + 1);
+    const float ground = field.place.w + field.heightScale.x * mix(mix(h00, h10, within.x), mix(h01, h11, within.x), within.y);
+    const vec3 groundNormal = normalize(vec3((h00 - h10 + h01 - h11) * 0.5 * field.heightScale.x, field.place.z, (h00 - h01 + h10 - h11) * 0.5 * field.heightScale.x));
+    vec3 root = vec3(at.x, ground - 0.006, at.y);
+    const vec4 seen = cameraClip(root);
+    if (seen.w < -0.7 || abs(seen.x) > seen.w + 1.4 || seen.y > seen.w + 1.6 || -seen.y > seen.w + 1.6) return;
+
+    const float far = length(root - frame.cameraPosition.xyz);
+    Blade grow = Blade(0.06, 0.0034, 1.0, 0.35, 0.5, (grown & 8u) != 0u ? 1.0 : 0.0, vec3(0.0), vec2(1.0, 0.0), 0.0, vec3(0.030, 0.045, 0.012), vec3(0.125, 0.165, 0.040));
+    gameGrass(kind, at, c, far, grow);
+    root += grow.shift;
+    // As many as this distance needs, the last of them still growing in.
+    const float thinned = min(1.0, pow(2.6 / max(far, 0.01), 1.55));
+    const float place = (float(rank) + 0.5) * 0.25 / (full * thinned * grow.share);
+    float size = 1.0 - smoothstep(0.82, 1.0, place);
+    size *= 1.0 - smoothstep(here.reach * 0.72, here.reach, far);
+    if (size <= 0.02) return;
+
+    const bool leafy = grow.leaf > 0.5;
+    float height = grow.height * mix(1.0, 0.55 + 0.9 * b * b + 0.25 * a, grow.unruly) * mix(0.55, 1.0, size);
+    const float pixel = far * 2.0 * frame.lightSlices.w / length(vec3(frame.viewProjection[0].y, frame.viewProjection[1].y, frame.viewProjection[2].y));
+    float width = grow.width * (0.75 + 0.5 * c) * min(pow(1.0 / thinned, 0.55), 5.0) * size;
+    width = max(width, 0.85 * pixel * size);
+
+    // Neighbours lean alike; each blade has a mind of its own on top.
+    const float sway = 6.2831853 * (grassNoise(at * 0.9) + 0.6 * grassNoise(at * 5.3 + 31.0));
+    const float own = 6.2831853 * d;
+    vec2 lean = vec2(cos(sway), sin(sway)) * grow.lean * 0.55 + vec2(cos(own), sin(own)) * grow.lean * (0.35 + 0.9 * a * grow.unruly);
+    // Gusts cross the ground as waves; every blade trembles on its own.
+    const vec2 wind = frame.cloudWind.xy;
+    const float speed = length(wind);
+    const vec2 heading = speed > 0.01 ? wind / speed : vec2(0.8, 0.6);
+    if (leafy) lean = grow.way * grow.lean;
+    const float strength = (leafy ? 0.25 : 1.0) * clamp(0.35 + speed * 0.07 + frame.weather.z * 0.5, 0.0, 1.7);
+    const float supple = clamp(height / 0.10, 0.45, 2.2);
+    vec2 leant = lean + windOn(at, frame.breeze.zw, frame.before.x, heading, a, b, own) * strength * supple;
+    lean += windOn(at, frame.breeze.xy, frame.weather.w, heading, a, b, own) * strength * supple;
+    for (uint i = 0u; i < here.presses; ++i) {
+        const Press press = presses[here.firstPress + i];
+        const vec2 away = at - press.place.xz;
+        const float reach = length(away) / press.place.w;
+        if (reach < 1.0 && abs(root.y - press.place.y) < 0.6) {
+            const float down = press.way.z * (1.0 - smoothstep(0.55, 1.0, reach));
+            const vec2 direction = dot(press.way.xy, press.way.xy) > 0.01 ? normalize(press.way.xy) + 0.5 * (vec2(a, b) - 0.5) : away / max(length(away), 1e-3);
+            lean = mix(lean, direction * 1.6, down);
+            leant = mix(leant, direction * 1.6, down);
+            height *= 1.0 - 0.25 * down;
+        }
+    }
+    // Up close a blade is dark at its foot and light at its tip. Once it is only a few pixels tall those are too fine to
+    // draw and would turn into black speckle. Seen from above, a lawn is soft tufts with a little shade between them.
+    const float fine = 1.0 - smoothstep(6.0, 40.0, height / max(pixel, 1e-6));
+    const float tuft = mix(1.0, 0.74 + 0.44 * (0.6 * grassNoise(at * 11.0) + 0.4 * grassNoise(at * 27.0 + 3.0)), fine);
+    // Few joints do for a blade far off. Each changes over at a distance of its own.
+    const float judged = far * (0.92 + 0.16 * d);
+    const uint level = judged < 9.0 ? 0u : judged < 24.0 ? 1u : 2u;
+    const uint place_ = atomicAdd(counts[level], 1u);
+    if (place_ >= rooms[level]) return;
+    if (place_ % grassBatch == 0u) atomicAdd(draws[level].instanceCount, 1u);
+    const uvec2 slope = uvec2(clamp(groundNormal.xz * 0.5 + 0.5, 0.0, 1.0) * 1023.0 + 0.5);
+    blades[starts[level] + place_] = Grown(root.x, root.y, root.z, packHalf2x16(lean), packHalf2x16(leant), packHalf2x16(vec2(height, width)),
+        slope.x | slope.y << 10u | uint(d * 2047.0) << 20u | (leafy ? 1u << 31u : 0u), packColor(grow.root * tuft), packColor(grow.tip * tuft));
+}

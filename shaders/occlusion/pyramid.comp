@@ -1,0 +1,22 @@
+#version 460
+
+// One level of the depth pyramid: each texel holds the farthest depth of everything it covers.
+
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform sampler2D source;
+layout(set = 0, binding = 1, r32f) uniform writeonly image2D target;
+
+void main() {
+    const ivec2 texel = ivec2(gl_GlobalInvocationID.xy);
+    const ivec2 size = imageSize(target);
+    if (any(greaterThanEqual(texel, size)))
+        return;
+    const ivec2 sourceSize = textureSize(source, 0);
+    const ivec2 first = texel * sourceSize / size;
+    const ivec2 last = min(((texel + 1) * sourceSize + size - 1) / size, sourceSize) - 1;
+    float farthest = 0.0;
+    for (int y = first.y; y <= last.y; ++y)
+        for (int x = first.x; x <= last.x; ++x)
+            farthest = max(farthest, texelFetch(source, ivec2(x, y), 0).r);
+    imageStore(target, texel, vec4(farthest));
+}

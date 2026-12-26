@@ -1,0 +1,47 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+
+#include "common/frame.glsl"
+
+layout(local_size_x = 64) in;
+struct Particle { vec4 positionSize; vec4 tint; };
+layout(set = 0, binding = 10, std430) writeonly buffer Particles { Particle values[]; } particles;
+layout(set = 0, binding = 11, std430) writeonly buffer Draw { uvec4 command; } draw;
+
+float random(float value) {
+    return fract(sin(value * 91.345 + 17.233) * 43758.5453);
+}
+
+void main() {
+    uint index = gl_GlobalInvocationID.x;
+    const uint count = 128;
+    if (index >= count)
+        return;
+    if (frame.waterSplashControls.x > 0.0) {
+        if (index == 0)
+            draw.command = uvec4(6, 32, 0, 0);
+        if (index >= 32)
+            return;
+        float seed = float(index);
+        float angle = random(seed + 6.0) * 2.0 * pi;
+        float speed = (0.40 + 1.5 * random(seed + 3.0)) * mix(0.54, 1.0, frame.waterSplashControls.x);
+        float t = frame.waterSplash.w;
+        float height = t * (1.25 + 2.1 * random(seed + 9.0)) - 4.905 * t * t;
+        vec3 position = frame.waterSplash.xyz + vec3(cos(angle) * t * speed, height, sin(angle) * t * speed);
+        float fade = height > 0.0 ? clamp(1.0 - t / 0.56, 0.0, 1.0) : 0.0;
+        particles.values[index].positionSize = vec4(position, 0.010 + 0.016 * random(seed));
+        particles.values[index].tint = vec4(0.23, 0.38, 0.42, fade * 0.50);
+        return;
+    }
+    if (index == 0)
+        draw.command = uvec4(6, frame.emitter.w > 0.0 ? count : 0, 0, 0);
+    float seed = float(index);
+    float angle = 2.0 * pi * random(seed + 1.0);
+    float age = fract(frame.windHistory.x * (0.74 + 0.25 * random(seed + 5.0)) + random(seed + 3.0));
+    float horizontal = (0.4 + 0.8 * random(seed + 7.0)) * age;
+    float vertical = age * (0.55 + 1.25 * random(seed + 2.0)) - 0.8 * age * age;
+    vec3 offset = vec3(cos(angle) * horizontal, max(0.0, vertical), sin(angle) * horizontal);
+    float opacity = (1.0 - age) * frame.emitter.w * 0.7;
+    particles.values[index].positionSize = vec4(frame.emitter.xyz + offset, mix(0.014, 0.052, age));
+    particles.values[index].tint = vec4(frame.particleColor.rgb * (1.5 + 4.0 * random(seed + 8.0)), opacity);
+}

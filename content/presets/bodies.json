@@ -1,0 +1,422 @@
+[
+{
+"name": "Runner",
+"for": "w",
+"shape": {
+"male": 0.0,
+"muscle": 0.5,
+"weight": 0.34,
+"proportions": 0.75,
+"definition": 0.65,
+"group": [
+0.4,
+0.42,
+0.36,
+0.4,
+0.45,
+0.35,
+0.65,
+0.6,
+0.62,
+0.6
+],
+"more": {
+"buttocks/buttocks-volume": 0.1
+},
+"cup": 0.25,
+"firmness": 0.8
+}
+},
+{
+"name": "Athlete",
+"for": "w",
+"shape": {
+"male": 0.0,
+"muscle": 0.6,
+"weight": 0.46,
+"proportions": 0.8,
+"definition": 0.62,
+"group": [
+0.42,
+0.45,
+0.42,
+0.42,
+0.5,
+0.35,
+0.66,
+0.95,
+0.72,
+0.5
+],
+"more": {
+"torso/measure-waist-circ": -0.45,
+"torso/measure-hips-circ": 0.12,
+"buttocks/buttocks-volume": 0.45,
+"hip/hip-scale-horiz": 0.1
+},
+"cup": 0.5,
+"firmness": 0.82
+}
+},
+{
+"name": "Slim",
+"for": "w",
+"shape": {
+"male": 0.0,
+"muscle": 0.36,
+"weight": 0.33,
+"proportions": 0.7,
+"definition": 0.35,
+"group": [
+0.4,
+0.38,
+0.35,
+0.4,
+0.42,
+0.35,
+0.5,
+0.5,
+0.45,
+0.45
+],
+"more": {},
+"cup": 0.3,
+"firmness": 0.7
+}
+},
+{
+"name": "Average",
+"for": "w",
+"shape": {
+"male": 0.0,
+"muscle": 0.4,
+"weight": 0.52,
+"proportions": 0.5,
+"definition": 0.2,
+"group": [
+0.5,
+0.45,
+0.45,
+0.45,
+0.45,
+0.45,
+0.4,
+0.55,
+0.5,
+0.5
+],
+"more": {},
+"cup": 0.45,
+"firmness": 0.5
+}
+},
+{
+"name": "Curvy",
+"for": "w",
+"shape": {
+"male": 0.0,
+"muscle": 0.42,
+"weight": 0.58,
+"proportions": 0.7,
+"definition": 0.2,
+"group": [
+0.5,
+0.42,
+0.45,
+0.42,
+0.45,
+0.4,
+0.45,
+0.95,
+0.65,
+0.5
+],
+"more": {
+"torso/measure-waist-circ": -0.5,
+"torso/measure-hips-circ": 0.3,
+"buttocks/buttocks-volume": 0.6,
+"hip/hip-scale-horiz": 0.2
+},
+"cup": 0.65,
+"firmness": 0.6
+}
+},
+{
+"name": "Strong",
+"for": "w",
+"shape": {
+"male": 0.0,
+"muscle": 0.85,
+"weight": 0.55,
+"proportions": 0.7,
+"definition": 0.8,
+"group": [
+0.55,
+0.8,
+0.8,
+0.7,
+0.75,
+0.55,
+0.8,
+0.9,
+0.95,
+0.8
+],
+"more": {
+"torso/torso-vshape": 0.3
+},
+"cup": 0.35,
+"firmness": 0.85
+}
+},
+{
+"name": "Full",
+"for": "w",
+"shape": {
+"male": 0.0,
+"muscle": 0.42,
+"weight": 0.8,
+"proportions": 0.45,
+"definition": 0.05,
+"group": [
+0.5,
+0.5,
+0.55,
+0.5,
+0.5,
+0.5,
+0.3,
+0.7,
+0.65,
+0.6
+],
+"more": {},
+"cup": 0.75,
+"firmness": 0.4
+}
+},
+{
+"name": "Heavy",
+"for": "w",
+"shape": {
+"male": 0.0,
+"muscle": 0.4,
+"weight": 0.97,
+"proportions": 0.35,
+"definition": 0,
+"group": [
+0.5,
+0.5,
+0.6,
+0.5,
+0.5,
+0.55,
+0.2,
+0.7,
+0.7,
+0.6
+],
+"more": {},
+"cup": 0.85,
+"firmness": 0.25
+}
+},
+{
+"name": "Runner",
+"for": "m",
+"shape": {
+"male": 1.0,
+"muscle": 0.52,
+"weight": 0.32,
+"proportions": 0.7,
+"definition": 0.75,
+"group": [
+0.45,
+0.45,
+0.4,
+0.45,
+0.45,
+0.4,
+0.7,
+0.55,
+0.65,
+0.65
+],
+"more": {}
+}
+},
+{
+"name": "Swimmer",
+"for": "m",
+"shape": {
+"male": 1.0,
+"muscle": 0.7,
+"weight": 0.42,
+"proportions": 0.85,
+"definition": 0.75,
+"group": [
+0.6,
+0.8,
+0.55,
+0.55,
+0.85,
+0.5,
+0.75,
+0.5,
+0.5,
+0.45
+],
+"more": {
+"torso/torso-vshape": 0.5
+}
+}
+},
+{
+"name": "Boxer",
+"for": "m",
+"shape": {
+"male": 1.0,
+"muscle": 0.74,
+"weight": 0.5,
+"proportions": 0.65,
+"definition": 0.7,
+"group": [
+0.6,
+0.75,
+0.7,
+0.75,
+0.7,
+0.65,
+0.7,
+0.55,
+0.6,
+0.6
+],
+"more": {
+"torso/torso-vshape": 0.3
+}
+}
+},
+{
+"name": "Lifter",
+"for": "m",
+"shape": {
+"male": 1.0,
+"muscle": 0.97,
+"weight": 0.6,
+"proportions": 0.6,
+"definition": 0.7,
+"group": [
+0.9,
+0.95,
+0.95,
+0.85,
+0.9,
+0.85,
+0.7,
+0.8,
+0.9,
+0.75
+],
+"more": {
+"torso/torso-vshape": 0.35
+}
+}
+},
+{
+"name": "Slim",
+"for": "m",
+"shape": {
+"male": 1.0,
+"muscle": 0.36,
+"weight": 0.32,
+"proportions": 0.65,
+"definition": 0.3,
+"group": [
+0.45,
+0.42,
+0.4,
+0.42,
+0.45,
+0.42,
+0.5,
+0.45,
+0.45,
+0.45
+],
+"more": {}
+}
+},
+{
+"name": "Average",
+"for": "m",
+"shape": {
+"male": 1.0,
+"muscle": 0.46,
+"weight": 0.55,
+"proportions": 0.5,
+"definition": 0.2,
+"group": [
+0.5,
+0.5,
+0.5,
+0.5,
+0.5,
+0.5,
+0.4,
+0.5,
+0.5,
+0.5
+],
+"more": {}
+}
+},
+{
+"name": "Stocky",
+"for": "m",
+"shape": {
+"male": 1.0,
+"muscle": 0.66,
+"weight": 0.72,
+"proportions": 0.35,
+"definition": 0.2,
+"group": [
+0.7,
+0.7,
+0.7,
+0.7,
+0.7,
+0.75,
+0.35,
+0.6,
+0.7,
+0.7
+],
+"more": {}
+}
+},
+{
+"name": "Heavy",
+"for": "m",
+"shape": {
+"male": 1.0,
+"muscle": 0.45,
+"weight": 0.97,
+"proportions": 0.35,
+"definition": 0,
+"group": [
+0.55,
+0.55,
+0.6,
+0.55,
+0.6,
+0.6,
+0.2,
+0.6,
+0.65,
+0.6
+],
+"more": {}
+}
+}
+]

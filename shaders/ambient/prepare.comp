@@ -1,0 +1,32 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+
+#include "ambient/ambient.glsl"
+
+void main() {
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = textureSize(sceneDepth, 0);
+    if (any(greaterThanEqual(pixel * 2, size)))
+        return;
+    ivec2 chosen = fullPixel(pixel);
+    float depthValue = texelFetch(sceneDepth, chosen, 0).r;
+    vec4 color = texelFetch(sceneColor, chosen, 0);
+    // Alpha below zero: only a mesh that fades in later is there.
+    bool empty = color.a < 0.0 || depthValue >= 0.999999;
+    float depth = empty ? nothing : viewDepth(depthValue);
+    imageStore(halfDepthOut, pixel, vec4(depth));
+    imageStore(halfNormalOut, pixel, uvec4(texelFetch(sceneSurface, chosen, 0).x));
+    if (frame.bounce.x <= 0.0)
+        return;
+    vec4 sum = vec4(0.0);
+    for (int i = 0; i < 4 && !empty; ++i) {
+        ivec2 at = min(pixel * 2 + ivec2(i & 1, i >> 1), size - 1);
+        vec4 near = texelFetch(sceneColor, at, 0);
+        if (near.a < 0.0 || abs(viewDepth(texelFetch(sceneDepth, at, 0).r) - depth) > depth * 0.03)
+            continue;
+        // Small bright spots would scatter as noise.
+        vec3 light = min(near.rgb, 1024.0);
+        sum += vec4(light, 1.0) / (1.0 + dot(light, vec3(0.2126, 0.7152, 0.0722)));
+    }
+    imageStore(radianceOut, pixel, vec4(sum.rgb / max(sum.a, 1e-6), 1.0));
+}

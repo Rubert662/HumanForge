@@ -1,0 +1,122 @@
+#version 460
+
+// Linear blend skinning: copies each bind-pose vertex and rewrites its position, normal and tangent with
+// the weighted sum of four palette matrices. The output holds every position (three words each), then every
+// vertex's attributes (render::VertexAttributes, seven words).
+layout(local_size_x = 64) in;
+
+layout(set = 0, binding = 0, std430) readonly buffer BindPositions { uint words[]; } bindPositions;
+layout(set = 0, binding = 6, std430) readonly buffer BindAttributes { uint words[]; } bindAttributes;
+layout(push_constant) uniform Range { uint firstVertex; uint vertexCount; } range;
+// Per vertex: joints packed as two 16-bit pairs, four float weights, then the vertex's morph row (or ~0). After all
+// vertices may follow three floats each: what the vertex turns about where bones meet.
+layout(set = 0, binding = 1, std430) readonly buffer SkinWeights { uint words[]; } skin;
+layout(set = 0, binding = 2, std430) readonly buffer Palette { mat4 matrices[]; } palette;
+layout(set = 0, binding = 3, std430) writeonly buffer SkinnedVertices { uint words[]; } skinned;
+// Cloth: offsets added after skinning, in the mesh's space. Entry 0 holds the first displaced vertex in x;
+// the offsets of that vertex onward follow. A one-entry buffer means none.
+layout(set = 0, binding = 4, std430) readonly buffer ClothOffsets { vec4 offsets[]; } cloth;
+// Blend shapes: the weighted sum of every active target's offset, per morph row, in bind space.
+layout(set = 0, binding = 5, std430) readonly buffer MorphOffsets { uvec4 rows[]; } morph;  // Three floats, and the normal's change: three signed ten-bit parts.
+
+const uint stride = 7;
+// The palette lives in host-visible memory; each workgroup reads it once into shared memory instead of
+// every vertex fetching four matrices across the bus.
+const uint sharedJoints = 256;
+shared mat4 joints[sharedJoints];
+
+mat4 joint(uint index) {
+    return index < sharedJoints ? joints[index] : palette.matrices[index];
+}
+
+vec3 unpackDirection(uint packed) {
+    const vec2 plane = unpackSnorm2x16(packed);
+    vec3 direction = vec3(plane, 1.0 - abs(plane.x) - abs(plane.y));
+    const float fold = max(-direction.z, 0.0);
+    direction.x += direction.x >= 0.0 ? -fold : fold;
+    direction.y += direction.y >= 0.0 ? -fold : fold;
+    return normalize(direction);
+}
+
+uint packDirection(vec3 direction) {
+    direction /= abs(direction.x) + abs(direction.y) + abs(direction.z);
+    const vec2 signs = vec2(direction.x >= 0.0 ? 1.0 : -1.0, direction.y >= 0.0 ? 1.0 : -1.0);
+    return packSnorm2x16(direction.z >= 0.0 ? direction.xy : (1.0 - abs(direction.yx)) * signs);
+}
+
+void writeVec3(uint at, vec3 value) {
+    skinned.words[at] = floatBitsToUint(value.x);
+    skinned.words[at + 1] = floatBitsToUint(value.y);
+    skinned.words[at + 2] = floatBitsToUint(value.z);
+}
+
+vec4 turnOf(mat3 m) {
+    const vec4 square = vec4(m[0][0] - m[1][1] - m[2][2], m[1][1] - m[0][0] - m[2][2], m[2][2] - m[0][0] - m[1][1], m[0][0] + m[1][1] + m[2][2]);
+    if (square.w >= max(square.x, max(square.y, square.z))) return normalize(vec4(m[1][2] - m[2][1], m[2][0] - m[0][2], m[0][1] - m[1][0], 1.0 + square.w));
+    if (square.x >= max(square.y, square.z)) return normalize(vec4(1.0 + square.x, m[0][1] + m[1][0], m[2][0] + m[0][2], m[1][2] - m[2][1]));
+    if (square.y >= square.z) return normalize(vec4(m[0][1] + m[1][0], 1.0 + square.y, m[1][2] + m[2][1], m[2][0] - m[0][2]));
+    return normalize(vec4(m[2][0] + m[0][2], m[1][2] + m[2][1], 1.0 + square.z, m[0][1] - m[1][0]));
+}
+
+vec3 turned(vec4 q, vec3 v) {
+    return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v);
+}
+
+void main() {
+    const uint vertex = gl_GlobalInvocationID.x;
+    const uint jointCount = min(uint(palette.matrices.length()), sharedJoints);
+    for (uint index = gl_LocalInvocationIndex; index < jointCount; index += gl_WorkGroupSize.x) {
+        joints[index] = palette.matrices[index];
+    }
+    barrier();
+    if (vertex >= range.vertexCount) { return; }
+    const uint source = (range.firstVertex + vertex) * stride;
+    const uint target = range.vertexCount * 3 + vertex * stride;
+    for (uint word = 0; word < stride; ++word) { skinned.words[target + word] = bindAttributes.words[source + word]; }
+
+    const uint packedLow = skin.words[vertex * 7];
+    const uint packedHigh = skin.words[vertex * 7 + 1];
+    const uvec4 bones = uvec4(packedLow & 0xFFFFu, packedLow >> 16, packedHigh & 0xFFFFu, packedHigh >> 16);
+    const vec4 weights = vec4(uintBitsToFloat(skin.words[vertex * 7 + 2]), uintBitsToFloat(skin.words[vertex * 7 + 3]),
+        uintBitsToFloat(skin.words[vertex * 7 + 4]), uintBitsToFloat(skin.words[vertex * 7 + 5]));
+    const mat4 matrix = joint(bones.x) * weights.x + joint(bones.y) * weights.y + joint(bones.z) * weights.z
+        + joint(bones.w) * weights.w;
+
+    const uint bindAt = (range.firstVertex + vertex) * 3;
+    vec3 position = vec3(uintBitsToFloat(bindPositions.words[bindAt]), uintBitsToFloat(bindPositions.words[bindAt + 1]),
+        uintBitsToFloat(bindPositions.words[bindAt + 2]));
+    const uint row = skin.words[vertex * 7 + 6];
+    if (row < uint(morph.rows.length())) { position += uintBitsToFloat(morph.rows[row].xyz); }
+    vec3 normal = unpackDirection(bindAttributes.words[source + 2]);
+    if (row < uint(morph.rows.length()) && morph.rows[row].w != 0) {
+        const int tilt = int(morph.rows[row].w);
+        normal = normalize(normal + vec3(bitfieldExtract(tilt, 0, 10), bitfieldExtract(tilt, 10, 10), bitfieldExtract(tilt, 20, 10)) / 511.0);
+    }
+    const vec3 tangent = unpackDirection(bindAttributes.words[source + 3]);
+    const mat3 linear = mat3(matrix);
+    vec3 placed = (matrix * vec4(position, 1.0)).xyz;
+    vec3 skinnedNormal = linear * normal;
+    vec3 skinnedTangent = linear * tangent;
+    if (weights.x < 0.9999 && uint(skin.words.length()) >= range.vertexCount * 10) {
+        const uint at = range.vertexCount * 7 + vertex * 3;
+        const vec3 centre = vec3(uintBitsToFloat(skin.words[at]), uintBitsToFloat(skin.words[at + 1]), uintBitsToFloat(skin.words[at + 2]));
+        const vec4 first = turnOf(mat3(joint(bones.x)));
+        vec4 turn = first * weights.x;
+        for (int lane = 1; lane < 4; ++lane) {
+            if (weights[lane] <= 0.0) continue;
+            const vec4 next = turnOf(mat3(joint(bones[lane])));
+            turn += next * (dot(first, next) < 0.0 ? -weights[lane] : weights[lane]);
+        }
+        turn = normalize(turn);
+        placed = (matrix * vec4(centre, 1.0)).xyz + turned(turn, position - centre);
+        skinnedNormal = turned(turn, normal);
+        skinnedTangent = turned(turn, tangent);
+    }
+    const uint clothFirst = uint(cloth.offsets[0].x);
+    if (vertex >= clothFirst && vertex - clothFirst + 1 < uint(cloth.offsets.length())) {
+        placed += cloth.offsets[vertex - clothFirst + 1].xyz;
+    }
+    writeVec3(vertex * 3, placed);
+    if (dot(skinnedNormal, skinnedNormal) > 0.0) { skinned.words[target + 2] = packDirection(skinnedNormal); }
+    if (dot(skinnedTangent, skinnedTangent) > 0.0) { skinned.words[target + 3] = packDirection(skinnedTangent); }
+}

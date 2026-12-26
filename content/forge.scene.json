@@ -1,0 +1,213 @@
+{
+ "version": 1,
+ "title": "HumanForge",
+ "ui": "project://content/ui/index.html",
+ "camera": "31e0a7c3-920f-55c1-8c7c-d1c019e748f6",
+ "environment": "project://content/stage/room.hdr",
+ "indirectIntensity": 0.3,
+ "grading": {
+  "toneMapper": "agx",
+  "contrast": 1.14,
+  "saturation": 1.08
+ },
+ "exposure": {
+  "automatic": false,
+  "multiplier": 1.0
+ },
+ "effects": {
+  "fogDensity": 0.0
+ },
+ "contactOcclusionRadius": 0.5,
+ "contactShadowStrength": 0.9,
+ "shadowResolution": 2048,
+ "localShadowResolution": 2048,
+ "screenReflections": {
+  "intensity": 0.8,
+  "distance": 8
+ },
+ "realism": {
+  "sunContact": 0.6,
+  "contactReach": 0.5,
+  "roughDiffuse": 0.6,
+  "cavitySpecular": 0.8,
+  "horizonScatter": 0,
+  "bloomStrength": 0.1
+ },
+ "entities": [
+  {
+   "uuid": "31e0a7c3-920f-55c1-8c7c-d1c019e748f6",
+   "name": "Eye",
+   "kind": "camera",
+   "components": {
+    "camera": {
+     "fovYDegrees": 34,
+     "nearPlane": 0.05,
+     "farPlane": 60
+    }
+   },
+   "transform": {
+    "position": [
+     0,
+     1.2,
+     4.6
+    ],
+    "rotation": [
+     0,
+     0,
+     0,
+     1
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "uuid": "ca47ec57-af98-57aa-9004-c07ad43c7be9",
+   "name": "Stage",
+   "kind": "mesh",
+   "components": {
+    "mesh": {
+     "assetId": "project://content/stage/stage.glb"
+    }
+   },
+   "transform": {
+    "position": [
+     0,
+     0,
+     0
+    ],
+    "rotation": [
+     0,
+     0,
+     0,
+     1
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   }
+  },
+  {
+   "uuid": "885828f6-e892-5e52-a938-0f9fec8cea63",
+   "name": "Key",
+   "kind": "light",
+   "transform": {
+    "position": [
+     0,
+     3,
+     2
+    ],
+    "rotation": [
+     0,
+     0,
+     0,
+     1
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "components": {
+    "light": {
+     "shape": "spot",
+     "color": [
+      1,
+      1,
+      1
+     ],
+     "intensity": 40,
+     "range": 14,
+     "innerDegrees": 24,
+     "outerDegrees": 40,
+     "castsShadow": true,
+     "sourceRadius": 0.3
+    }
+   }
+  },
+  {
+   "uuid": "71f1a287-f4ab-51ab-93b0-6b5987517028",
+   "name": "Rim",
+   "kind": "light",
+   "transform": {
+    "position": [
+     0,
+     3,
+     2
+    ],
+    "rotation": [
+     0,
+     0,
+     0,
+     1
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "components": {
+    "light": {
+     "shape": "spot",
+     "color": [
+      1,
+      1,
+      1
+     ],
+     "intensity": 40,
+     "range": 14,
+     "innerDegrees": 24,
+     "outerDegrees": 40,
+     "castsShadow": true,
+     "sourceRadius": 0.3
+    }
+   }
+  },
+  {
+   "uuid": "ca2dac13-edd3-5d2a-a08a-b22601af1dba",
+   "name": "Fill",
+   "kind": "light",
+   "transform": {
+    "position": [
+     0,
+     3,
+     2
+    ],
+    "rotation": [
+     0,
+     0,
+     0,
+     1
+    ],
+    "scale": [
+     1,
+     1,
+     1
+    ]
+   },
+   "components": {
+    "light": {
+     "shape": "spot",
+     "color": [
+      1,
+      1,
+      1
+     ],
+     "intensity": 40,
+     "range": 14,
+     "innerDegrees": 24,
+     "outerDegrees": 40,
+     "castsShadow": false,
+     "sourceRadius": 0.3
+    }
+   }
+  }
+ ]
+}

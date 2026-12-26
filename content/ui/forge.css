@@ -1,0 +1,53 @@
+/* Ivory lines on the dark, and one vermilion mark for what is held. */
+div {display:block;}
+body {width:100%;height:100%;font-family:Inter Variable;font-size:14dp;color:#ece6da;}
+button {display:block;tab-index:none;color:#ece6da;}
+#who {position:absolute;left:44dp;top:34dp;font-size:34dp;line-height:40dp;white-space:nowrap;}
+#facts {position:absolute;left:46dp;top:78dp;font-size:14dp;line-height:18dp;color:#ece6daa0;white-space:nowrap;}
+#note {position:absolute;left:46dp;top:104dp;font-size:14dp;line-height:18dp;color:#ff6a3d;white-space:nowrap;}
+#dials {position:absolute;right:44dp;top:96dp;width:250dp;height:432dp;flex-direction:column;}
+.row {position:absolute;left:0;width:250dp;height:36dp;}
+#r0 {top:0dp;} #r1 {top:36dp;} #r2 {top:72dp;} #r3 {top:108dp;} #r4 {top:144dp;} #r5 {top:180dp;} #r6 {top:216dp;} #r7 {top:252dp;} #r8 {top:288dp;} #r9 {top:324dp;} #r10 {top:360dp;} #r11 {top:396dp;}
+.name {position:absolute;left:0;top:2dp;font-size:14dp;line-height:18dp;white-space:nowrap;}
+.val {position:absolute;right:0;top:2dp;width:100dp;text-align:right;font-size:14dp;line-height:18dp;color:#ece6da90;}
+.rail {position:absolute;left:0;top:25dp;width:250dp;height:1dp;background-color:#ece6da40;}
+.fill {position:absolute;left:0;top:25dp;height:1dp;background-color:#ece6dad0;}
+.knob {position:absolute;top:19dp;width:2dp;height:13dp;background-color:#ece6da;}
+.row.typed .val {color:#ff6a3d;font-size:17dp;}
+.row.held .fill, .row.held .knob {background-color:#ff6a3d;} .row.held .val {color:#ff6a3d;}
+.row.pick .rail, .row.pick .fill, .row.pick .knob {display:none;}
+.row.pick .name {font-size:17dp;line-height:26dp;color:#ece6da90;} .row.pick.on .name {color:#ff6a3d;}
+#modes {position:absolute;left:50%;margin-left:-270dp;bottom:32dp;width:540dp;height:34dp;display:flex;flex-direction:row;}
+.mode {width:90dp;text-align:center;font-size:17dp;line-height:30dp;color:#ece6dac0;border-bottom:2dp #00000000;}
+.mode:hover, .lamp:hover, .act:hover {color:#ece6da;} .mode.on {color:#ece6da;border-bottom:2dp #ff6a3d;}
+#lights {position:absolute;left:44dp;bottom:36dp;width:100dp;}
+.lamp {width:100dp;font-size:14dp;line-height:26dp;color:#ece6da80;} .lamp.on {color:#ff6a3d;}
+#acts {position:absolute;right:44dp;bottom:36dp;width:190dp;}
+.pair {display:flex;flex-direction:row;justify-content:flex-end;}
+.pair .act {width:auto;margin-left:18dp;}
+.act {width:190dp;text-align:right;font-size:14dp;line-height:26dp;color:#ece6dab0;}
+#tag {position:absolute;left:0;top:0;width:160dp;height:44dp;}
+#tagn {font-size:14dp;line-height:18dp;color:#ece6dab0;white-space:nowrap;} #tagv {font-size:22dp;line-height:26dp;color:#ff6a3d;white-space:nowrap;}
+
+/* The tape: how long they have trained. */
+#tape {position:absolute;left:50%;margin-left:-270dp;bottom:92dp;width:540dp;height:56dp;}
+#weeks {position:absolute;left:0;top:-22dp;width:540dp;text-align:center;font-size:17dp;line-height:20dp;white-space:nowrap;}
+.tick {position:absolute;top:18dp;width:1dp;height:6dp;background-color:#ece6da60;} .tick.mid {height:10dp;} .tick.long {height:16dp;background-color:#ece6da;}
+.mark {position:absolute;top:38dp;width:80dp;text-align:center;font-size:12dp;line-height:16dp;color:#ece6da90;white-space:nowrap;}
+#grown {position:absolute;top:17dp;height:2dp;background-color:#ff6a3d;} #needle {position:absolute;top:4dp;width:2dp;height:30dp;background-color:#ff6a3d;}
+.strip {position:absolute;left:50%;bottom:92dp;height:30dp;display:flex;flex-direction:row;} #swatch {width:480dp;margin-left:-240dp;}
+.dot {width:24dp;height:24dp;margin:0 8dp;border-radius:12dp;border:1dp #ece6da50;} .dot:hover {border:1dp #ece6da;} .dot.on {border:2dp #ff6a3d;}
+.words {position:absolute;left:50%;margin-left:-270dp;bottom:134dp;width:540dp;display:flex;flex-direction:row;} .word {width:90dp;text-align:center;font-size:14dp;line-height:24dp;color:#ece6daa0;} .word:hover {color:#ff6a3d;}
+/* What is being made, how far it is and how long it will take. */
+.job {position:absolute;left:46dp;top:108dp;width:236dp;height:26dp;} .job.second {top:142dp;} .jobname {position:absolute;left:0;top:0;font-size:14dp;line-height:18dp;white-space:nowrap;} .jobleft {position:absolute;right:0;top:0;width:60dp;text-align:right;font-size:14dp;line-height:18dp;color:#ece6da90;}
+.jobrail {position:absolute;left:0;top:22dp;width:236dp;height:3dp;background-color:#ece6da30;} .jobfill {position:absolute;left:0;top:22dp;height:3dp;background-color:#ff6a3d;}
+.row.pick.sewing .fill {display:block;top:31dp;height:2dp;background-color:#ff6a3d;} .row.pick.sewing .name {color:#ece6da;}
+#people {position:absolute;left:46dp;top:176dp;width:220dp;flex-direction:column;} .man {width:220dp;font-size:17dp;line-height:30dp;color:#ece6daa0;white-space:nowrap;} .man:hover {color:#ece6da;} .man.on {color:#ff6a3d;}
+#who:hover {color:#ff6a3d;} #before {color:#ece6da80;} #before.on {color:#ff6a3d;}
+#floor {position:absolute;left:0;bottom:0;width:100%;height:250dp;decorator:linear-gradient(180deg, #05060800, #050608e8);}
+/* What there is to choose from: a word for each kind, a picture for each thing. */
+#tabs {position:absolute;right:44dp;top:34dp;width:252dp;height:50dp;display:flex;flex-direction:row;flex-wrap:wrap;} .tab {width:63dp;font-size:14dp;line-height:24dp;color:#ece6da80;white-space:nowrap;} .tab:hover {color:#ece6da;} .tab.on {color:#ff6a3d;}
+#tiles {position:absolute;right:42dp;top:92dp;width:258dp;height:402dp;display:flex;flex-direction:row;flex-wrap:wrap;}
+.tile {position:relative;width:80dp;height:98dp;margin:0 3dp 2dp 3dp;} .pic {position:absolute;left:0;top:0;width:78dp;height:78dp;border:1dp #ece6da28;background-color:#ece6da0c;} .cap {position:absolute;left:0;top:81dp;width:80dp;height:15dp;font-size:11dp;line-height:15dp;color:#ece6daa0;white-space:nowrap;overflow:hidden;}
+.bar {position:absolute;left:0;top:77dp;height:3dp;background-color:#ff6a3d;} .tile:hover .pic {border:1dp #ece6da;} .tile:hover .cap {color:#ece6da;} .tile.on .pic {border:1dp #ff6a3d;} .tile.on .cap {color:#ff6a3d;}
+#pages {position:absolute;right:44dp;top:492dp;width:250dp;text-align:center;font-size:14dp;line-height:20dp;color:#ece6daa0;white-space:nowrap;} #pages:hover {color:#ece6da;}
