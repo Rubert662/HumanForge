@@ -2,6 +2,8 @@
 
 HumanForge is a real-time 3D character editor for Windows. Drag on the body or face to change proportions, fit clothing, adjust skin and hair, and preview motion under five lighting setups.
 
+> This is nowhere near perfect, and I encourage people to fork it on their own, I hope you share your edits though. Many things need work but as I previously relied on makeuhman, I hope this can simply provide a better base to work with.
+
 ![Emeka Bright in the Hair editor with the hairstyle browser and lighting controls visible](docs/images/hair-editor.jpg)
 
 ## Build and run
