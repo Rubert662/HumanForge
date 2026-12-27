@@ -6,6 +6,16 @@ HumanForge is a real-time 3D character editor for Windows. Drag on the body or f
 
 ![Emeka Bright in the Hair editor with the hairstyle browser and lighting controls visible](docs/images/hair-editor.jpg)
 
+## Known difficulties
+
+1. **Random characters.** Randomly generated people often look either generic or unrealistic. It takes some tweaking to make them look as realistic as the character pictured above. Even so, we believe HumanForge is a major step up from MakeHuman.
+2. **Lighting.** The lighting in the editor flickers, and you may see some visual artifacts.
+3. **Rigging, clothing, and hair.** Rigging is experimental and untested. I didn’t ask for it, but Claude included it, so I wouldn’t rely on it.
+
+   The clothing and hair library is pretty basic, and the quality isn’t great yet. Once I have more usage available, I hope to have Opus handcraft each garment and haircut.
+
+4. **The UI might suck, sorry.**
+
 ## Build and run
 
 Use Windows x64, Visual Studio 2022 Build Tools with Desktop development with C++, Ninja, CMake 3.28 or newer, Git and the Vulkan SDK with `glslc`. The renderer requires Vulkan 1.3. Open an x64 Native Tools command prompt in the repository root and run
