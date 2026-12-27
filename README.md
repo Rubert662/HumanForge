@@ -2,6 +2,8 @@
 
 HumanForge is a real-time 3D character editor for Windows. Drag on the body or face to change proportions, fit clothing, adjust skin and hair, and preview motion under five lighting setups.
 
+![Emeka Bright in the Hair editor with the hairstyle browser and lighting controls visible](docs/images/hair-editor.jpg)
+
 ## Build and run
 
 Use Windows x64, Visual Studio 2022 Build Tools with Desktop development with C++, Ninja, CMake 3.28 or newer, Git and the Vulkan SDK with `glslc`. The renderer requires Vulkan 1.3. Open an x64 Native Tools command prompt in the repository root and run
@@ -26,7 +28,17 @@ The first configuration fetches the pinned dependencies in [Dependencies.cmake](
 | See how they were | Hold "Hold for before", or Y on the controller |
 | Undo, redo, someone new | Z, Y, R. Controller: B, X, A |
 
-The library contains 23 starting characters.
+## Character library
+
+Open **Body → People** to choose from 23 starting characters. You can change any preset before saving your own version.
+
+<p align="center">
+  <img src="content/ui/tiles/person-zola-pierce.png" width="19%" alt="Zola Pierce">
+  <img src="content/ui/tiles/person-isaac-grant.png" width="19%" alt="Isaac Grant">
+  <img src="content/ui/tiles/person-nadia-fox.png" width="19%" alt="Nadia Fox">
+  <img src="content/ui/tiles/person-kai-ishikawa.png" width="19%" alt="Kai Ishikawa">
+  <img src="content/ui/tiles/person-thandi-moyo.png" width="19%" alt="Thandi Moyo">
+</p>
 
 **Save** writes a recipe under `people/`. **Send to the game** writes `people.json` and six skin images to `exports/` by default. Previous versions go to `backups/`. For direct integration, close the target game and set `HUMANFORGE_EXPORT` to its human content directory containing a valid `people.json` array. A `garments.json` in that directory overrides the bundled wardrobe. The first exported person becomes the starting model. With no exports the editor starts with Alex.
 
@@ -42,6 +54,11 @@ Add one line to `content/human/garments.json`. No model is needed: it is cut on 
 - `kind`: top, bottoms, sock, shoes, watch, chain, hat or fabric. `rail`: which tab it hangs in.
 - `ease`: how loose, as a share of the body's own girth; below zero it is tight. `limbEase`: the same for sleeves and legs. `hang`: how far it falls straight instead of following the body.
 - `sleeve` or `strap` and `armhole` for a top; `waist` and `leg` (the height of its end) for bottoms.
+
+![The same shorts at three lengths, from upper thigh to below the knee](docs/images/garment-length.jpg)
+
+*Changing the leg length moves the hem while keeping the waistband in place.*
+
 - `weave`: see `weaves` in `src/human/garment.cpp`; jersey, rib, twill, interlock are there. `pattern`: plain, stripe, hoops, pinstripe, check, plaid, dots, tiedye, floral, leopard, ombre, block, chevron, heather, wash, camo, denim. `print`: sun.
 - `thick`, `hemThick`: metres. `worn`: 0 new to 1 old.
 
